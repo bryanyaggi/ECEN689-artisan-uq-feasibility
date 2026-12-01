@@ -1,0 +1,140 @@
+---
+title: "ARTISAN UQ Feasibility"
+author: "Bryan Yaggi"
+date: 2026/10/30
+bibliography: references.bib
+format:
+  html:
+    embed-resources: true
+    theme:
+      light: litera
+      dark: cyborg
+    toc: true
+    grid:
+      body-width: 1200px
+---
+
+## Introduction
+
+### Task
+Perform an initial feasibility study
+in quantifying uncertainty in ARTISAN's physical attributes.
+
+### Approach
+ARTISAN is a multi-AI-agent pipeline that produces articulating assets
+given a text prompt and optional reference image.
+The pipeline consists of the Design Agent, Coding Agent, and Review Agent
+as shown in @fig-artisan.
+
+::: {#fig-artisan style="margin-bottom: 2em;"}
+![](media/artisan_fig2.png)
+
+ARTISAN pipeline.
+Note that the underlined "OR" should be "AND".
+Figure 2 from [@cai_towards_2026].
+:::
+
+ARTISAN outputs a single value for every physical attribute with no uncertainty.
+@tbl-attributes shows the attributes,
+how they are set in ARTISAN,
+and the availability of ground truth data in the datasets used.
+
+::: {#tbl-attributes style="margin-top: 2em; margin-bottom: 2em;"}
+| Attribute | How ARTISAN sets it | Ground truth in its benchmark |
+|:---|:-----|:---|
+| Part mass | One LLM guess per part, made by the Coding Agent mid-build | Object totals only (50 ABO objects) |
+| Joint friction / damping | Agent picks a label (light / firm / holds_anywhere); fixed constants convert it, scaled by the guessed mass | None |
+| Contact friction | Never set (MuJoCo default $μ = 1.0$) | None |
+| Centre of mass / inertia | Derived from geometry and guessed mass | None |
+| Appearance materials | Agent picks a preset | Yes (ArtVIP renders) |
+
+: Physical attributes in ARTISAN.
+:::
+
+The study focuses on mass,
+since it is the only physical attribute with ground truth data.
+A research question is: _If the Design Agent provides the Coding Agent
+with an estimated mass and distribution, will ARTISAN produce assets
+that pass the physical validation at a higher rate?_
+The following hypotheses are:
+
+1. An LLM can estimate mass better than the ARTISAN pipeline.
+2. If the Design Agent provides a mass and distribution to the Coding Agent,
+the final asset will have a more accurate mass.
+3. An asset is more likely to pass physical validation if its mass is more accurate.
+
+Hypotheses 1 and 3 are initially tested below.
+Hypothesis 2 is costly to test,
+so it is postponed.
+
+## LLM Mass Estimation
+
+GPT-6 Astra was given each of the 50 ABO object's image and description,
+exactly as ARTISAN's benchmark provides them,
+and asked for mass quantiles 3 separate times.
+There were a total of 150 API calls costing $6.22.
+The results are shown in @tbl-mass with notes below.
+
+::: {#tbl-mass style="margin-top: 2em;"}
+| Metric | LLM median (95% CI) | ARTISAN, Table 9 |
+|:---|---|---|
+| MnRE (higher is better) | 0.831 (0.786–0.872) | 0.773 |
+| APE (lower is better) | 0.198 (0.147–0.255) | 0.260 |
+| ADE (lower is better) | 3.57 kg | 5.86 kg |
+
+: LLM mass estimation versus ARTISAN.
+:::
+
+- The 90% ranges contained the true mass 89% of the time (CI 80–97%); the 50% ranges 64% (CI 51–76%).
+- Repeating the same call gives nearly identical answers
+(spread 0.03 vs actual error 0.32 in log units).
+
+This initial testing seems to support Hypothesis 1.
+
+## Simulation
+
+Two stand-in assets were created: a chest of drawers and a desk lamp.
+With their nominal physical parameters,
+they pass a reimplementation of ARTISAN's physical evaluation stability checks.
+The lamp's base mass was set so it barely passes at full reach,
+which makes it a deliberately sensitive case.
+Mass, mass split, center of mass, joint friction and damping, and floor friction were then varied:
+4,096 simulations per test,
+run for both mass priors.
+The ARTISAN mass prior is calculated from the reported MnRE in @tbl-mass.
+It should be noted that this is one metric for all 50 ABO objects.
+The LLM-derived mass prior comes from GPT-6 Astra
+given a text description and reference image as described above.
+The API call cost for this task was $0.21.
+Examples of Test 2 and Test 3 are shown in @fig-test2 and @fig-test3,
+respectfully.
+The test results are in @tbl-sim.
+
+::: {#tbl-sim style="margin-top: 2em;"}
+| Test | Description | Failure | ARTISAN<br>mass prior | LLM-derived<br>mass prior |
+|-|:---|:---|--:|--:|
+| 1 | Chest, all drawers open (ARTISAN's own check) | tips > 30° | 0% | 0% |
+| 2 | Robot pulls the chest's top drawer | tips below 60 N | 17.6% | 2.8% |
+| 3 | Lamp with arm at full reach | tilts > 3°, resting on its shade | 37.1% | 37.0% |
+| 4 | Lamp arm released | droops > 0.05 rad | 52.2% | 38.1% |
+
+: Simulation stability checks
+:::
+
+::: {#fig-test2 style="margin-top: 2em;"}
+<video src="media/chest_pull_tip.mp4" controls style="width:100%"></video>
+
+Example of Test 2: Robot force on chest's top drawer.
+Left is with the nominal parameters.
+:::
+
+::: {#fig-test3 style="margin-top: 2em; margin-bottom: 2em;"}
+<video src="media/lamp_reach_stability.mp4" controls style="width:100%"></video>
+
+Example of Test 3: Lamp with arm fixed at full reach.
+Left is with the nominal parameters.
+:::
+
+The Test 2 results seem to support Hypothesis 3.
+Mass split is an important parameter for these tests.
+Test 4 is highly dependent on joint friction, too.
